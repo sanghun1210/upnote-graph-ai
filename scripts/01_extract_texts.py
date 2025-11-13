@@ -2,7 +2,7 @@
 """
 UpNote 텍스트 추출 스크립트
 
-S3에서 PDF, PPTX, DOCX 파일을 읽어서 텍스트를 추출하고
+S3에서 Markdown, PDF, PPTX, DOCX 파일을 읽어서 텍스트를 추출하고
 로컬 및 S3에 저장합니다.
 """
 
@@ -179,29 +179,78 @@ class TextExtractor:
             print(f"✗ Failed to extract DOCX {s3_key}: {e}")
             return None
 
-    def list_files(self, prefix: str = 'Files/') -> List[str]:
+    def extract_md(self, s3_key: str) -> Optional[Dict]:
+        """Markdown에서 텍스트 추출 (이미 텍스트이므로 바로 읽기)"""
+        try:
+            # S3에서 파일 읽기
+            obj = self.s3.get_object(Bucket=self.bucket, Key=s3_key)
+            text = obj['Body'].read().decode('utf-8')
+
+            return {
+                "file_id": Path(s3_key).stem,
+                "filename": Path(s3_key).name,
+                "s3_key": s3_key,
+                "type": "markdown",
+                "text": text,
+                "metadata": {
+                    "size": obj['ContentLength'],
+                    "last_modified": obj['LastModified'].isoformat(),
+                    "extracted_at": datetime.now().isoformat()
+                }
+            }
+        except Exception as e:
+            print(f"✗ Failed to extract Markdown {s3_key}: {e}")
+            return None
+
+    def list_files(self, prefixes: List[str] = None) -> List[str]:
         """S3에서 파일 목록 가져오기"""
-        print(f"\n📂 Listing files in s3://{self.bucket}/{prefix}")
+        if prefixes is None:
+            prefixes = ['', 'Files/']  # 루트 + Files/ 폴더
+
+        print(f"\n📂 Listing files in s3://{self.bucket}/")
 
         paginator = self.s3.get_paginator('list_objects_v2')
-        pages = paginator.paginate(Bucket=self.bucket, Prefix=prefix)
-
         files = []
-        for page in pages:
-            for obj in page.get('Contents', []):
-                key = obj['Key']
-                ext = Path(key).suffix.lower()
-                if ext in ['.pdf', '.pptx', '.docx']:
-                    files.append(key)
+
+        for prefix in prefixes:
+            print(f"  Scanning: {prefix or '(root)'}")
+            pages = paginator.paginate(Bucket=self.bucket, Prefix=prefix)
+
+            for page in pages:
+                for obj in page.get('Contents', []):
+                    key = obj['Key']
+
+                    # 디렉토리 자체는 제외
+                    if key.endswith('/'):
+                        continue
+
+                    # 02-texts/ 폴더는 제외 (이미 처리된 결과물)
+                    if key.startswith('02-texts/') or key.startswith('03-chunks/') or key.startswith('04-embeddings/'):
+                        continue
+
+                    ext = Path(key).suffix.lower()
+                    if ext in ['.md', '.pdf', '.pptx', '.docx']:
+                        files.append(key)
 
         print(f"✓ Found {len(files)} files")
+
+        # 파일 타입별 카운트 출력
+        by_type = {}
+        for f in files:
+            ext = Path(f).suffix.lower()[1:]  # .md -> md
+            by_type[ext] = by_type.get(ext, 0) + 1
+
+        print(f"  By type: {dict(sorted(by_type.items()))}")
+
         return files
 
     def extract_file(self, s3_key: str) -> Optional[Dict]:
         """파일 타입에 따라 텍스트 추출"""
         ext = Path(s3_key).suffix.lower()
 
-        if ext == '.pdf':
+        if ext == '.md':
+            return self.extract_md(s3_key)
+        elif ext == '.pdf':
             return self.extract_pdf(s3_key)
         elif ext == '.pptx':
             return self.extract_pptx(s3_key)
