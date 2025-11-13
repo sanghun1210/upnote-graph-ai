@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from datetime import datetime
 import io
+import hashlib
 
 # PDF 추출
 try:
@@ -58,6 +59,46 @@ class TextExtractor:
         self.bucket = bucket_name
         self.extracted_count = 0
         self.failed_count = 0
+
+    @staticmethod
+    def _sanitize_filename(filename: str, max_length: int = 200) -> str:
+        """
+        파일명을 파일 시스템에 안전하게 만듦
+
+        Args:
+            filename: 원본 파일명
+            max_length: 최대 길이
+
+        Returns:
+            안전한 파일명
+        """
+        # 파일명이 너무 길면 truncate + hash suffix
+        if len(filename) > max_length:
+            # 파일명의 MD5 해시 (8자)
+            hash_suffix = hashlib.md5(filename.encode()).hexdigest()[:8]
+
+            # 확장자 추출
+            ext = Path(filename).suffix
+
+            # 파일명 truncate (확장자 제외)
+            stem = Path(filename).stem
+            max_stem_length = max_length - len(ext) - len(hash_suffix) - 1  # -1 for underscore
+
+            if max_stem_length > 0:
+                safe_stem = stem[:max_stem_length]
+            else:
+                # 너무 짧으면 hash만 사용
+                safe_stem = hash_suffix
+                hash_suffix = ""
+
+            if hash_suffix:
+                safe_filename = f"{safe_stem}_{hash_suffix}{ext}"
+            else:
+                safe_filename = f"{safe_stem}{ext}"
+
+            return safe_filename
+
+        return filename
 
     def extract_pdf(self, s3_key: str) -> Optional[Dict]:
         """PDF에서 텍스트 추출"""
@@ -263,7 +304,9 @@ class TextExtractor:
     def save_text_local(self, result: Dict) -> None:
         """로컬에 텍스트 파일 저장"""
         file_id = result['file_id']
-        text_file = TEXTS_DIR / f"{file_id}.md"
+        # 파일명 sanitize (파일 시스템 제한 대응)
+        safe_filename = self._sanitize_filename(f"{file_id}.md")
+        text_file = TEXTS_DIR / safe_filename
 
         # Markdown 형식으로 저장
         content = f"# {result['filename']}\n\n"
@@ -278,7 +321,9 @@ class TextExtractor:
     def save_text_s3(self, result: Dict) -> None:
         """S3에 텍스트 파일 저장"""
         file_id = result['file_id']
-        s3_key = f"02-texts/{file_id}.md"
+        # 파일명 sanitize (S3는 제한이 덜하지만 일관성을 위해)
+        safe_filename = self._sanitize_filename(f"{file_id}.md")
+        s3_key = f"02-texts/{safe_filename}"
 
         # Markdown 형식으로 저장
         content = f"# {result['filename']}\n\n"
