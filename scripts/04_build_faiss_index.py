@@ -13,6 +13,7 @@ import numpy as np
 import faiss
 from pathlib import Path
 from datetime import datetime
+from typing import Dict
 
 from dotenv import load_dotenv
 load_dotenv()
